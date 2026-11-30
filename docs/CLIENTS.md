@@ -1,8 +1,10 @@
 # Clients
 
-The server works with any MCP client that can start a local `stdio` server. This page has a ready-made configuration for each common client. Install the server first: [Getting started](GETTING_STARTED.md).
+The server works with any MCP client that can start a local `stdio` server.
 
-In every snippet, replace `<you>` with your Windows user name, or use the folder that `uv tool dir --bin` prints. JSON files need each backslash written twice; TOML files take the path in single quotes as it is.
+**The installer configures these clients for you:** the Claude desktop app, Claude Code, Codex, Cursor, Windsurf / Devin Desktop, VS Code, Cline, Gemini CLI and Google Antigravity ([Getting started](GETTING_STARTED.md#1-install-with-one-command)). This page is for setting a client up by hand, for a client the installer does not know, or for checking what it wrote.
+
+In every snippet, replace `<you>` with your Windows user name, or use the folder that `uv tool dir --bin` prints. JSON files need each backslash written twice; TOML files take the path in single quotes as it is. In PowerShell, `'--'` is quoted because Windows PowerShell 5.1 drops a bare `--` before it reaches the program.
 
 ## The launch definition
 
@@ -40,7 +42,7 @@ Two alternatives: `--auto-save` sends saves without asking anyone (test systems 
 For every project:
 
 ```powershell
-claude mcp add sap-gui --scope user -- "C:\Users\<you>\.local\bin\mcp-sap-gui.exe"
+claude mcp add sap-gui --scope user '--' "C:\Users\<you>\.local\bin\mcp-sap-gui.exe"
 ```
 
 With options, add them at the end: `... mcp-sap-gui.exe" --read-only`.
@@ -105,7 +107,7 @@ Then open Copilot Chat, switch to Agent mode, and start the server from the tool
 ## GitHub Copilot CLI
 
 ```powershell
-copilot mcp add sap-gui -- "C:\Users\<you>\.local\bin\mcp-sap-gui.exe"
+copilot mcp add sap-gui '--' "C:\Users\<you>\.local\bin\mcp-sap-gui.exe"
 ```
 
 That writes your user configuration (`~/.copilot/mcp-config.json`). Copilot CLI also reads a `.mcp.json` (the same format as for Claude Code) or `.github/mcp.json` in a folder you trust. `/mcp` lists the servers.
@@ -115,7 +117,7 @@ Copilot CLI puts a server's instructions into its system prompt only for servers
 ## Codex CLI
 
 ```powershell
-codex mcp add sap-gui -- "C:\Users\<you>\.local\bin\mcp-sap-gui.exe"
+codex mcp add sap-gui '--' "C:\Users\<you>\.local\bin\mcp-sap-gui.exe"
 ```
 
 That writes `~/.codex/config.toml`. Add a longer tool timeout there by hand: Codex waits for a confirmation question inside the tool call, and its default of 60 seconds can cut you off while you read the question.

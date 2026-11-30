@@ -96,7 +96,7 @@ The HTTP transport has no authentication of its own: never make it reachable fro
 
 ## Preview cards
 
-`sap_preview` always returns a written summary and the screenshot, so it works in every client. Clients that support MCP Apps (for example VS Code with Copilot) show a card with the screenshot and a table of the values about to be written instead. Install the `apps` extra for that (the commands in [Getting started](GETTING_STARTED.md#2-install-the-server) do).
+`sap_preview` always returns a written summary and the screenshot, so it works in every client. Clients that support MCP Apps (for example VS Code with Copilot) show a card with the screenshot and a table of the values about to be written instead. Install the `apps` extra for that (the commands in [Getting started](GETTING_STARTED.md#1-install-with-one-command) do).
 
 By default the card loads its renderer from the jsDelivr CDN, so on a PC without internet access the card silently does not render. `PREFAB_BUNDLED_RENDERER=1` in the server's environment makes the renderer self-contained (about 6.3 MB inline, no third-party domains).
 

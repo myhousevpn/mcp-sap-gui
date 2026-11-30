@@ -3,7 +3,7 @@
 ## The SAP tools do not appear in the client
 
 - Restart the client after changing its MCP configuration, or reload its MCP servers. Most clients list the servers and their state: `/mcp` in Claude Code, Copilot CLI and Codex, the MCP view in VS Code.
-- Check that the server starts: run `& "$(uv tool dir --bin)\mcp-sap-gui.exe" --help` in PowerShell. If it is not found, install it: [Getting started](GETTING_STARTED.md#2-install-the-server).
+- Check that the server starts: run `& "$(uv tool dir --bin)\mcp-sap-gui.exe" --help` in PowerShell. If it is not found, install it: [Getting started](GETTING_STARTED.md#1-install-with-one-command).
 - Use the **full path** to `mcp-sap-gui.exe` in the client's configuration, with each backslash written twice in JSON. A desktop app that was started before the path changed does not find `mcp-sap-gui` by name.
 - Installing behind a proxy: set `HTTPS_PROXY` before running `uv tool install`; with an internal package mirror, point uv at it with `UV_DEFAULT_INDEX`.
 - The client's own log says why a server did not start. The Claude desktop app writes `%APPDATA%\Claude\logs\mcp-server-sap-gui.log`.
@@ -11,11 +11,18 @@
 
 ## "unrecognized arguments: --auto-save"
 
-The client starts the `mcp-sap-gui` package from PyPI (for example with `uvx mcp-sap-gui`). That is the upstream project, which does not have this fork's options. Install from this repository and point the client at the installed program: [Getting started](GETTING_STARTED.md#2-install-the-server).
+The client starts the `mcp-sap-gui` package from PyPI (for example with `uvx mcp-sap-gui`). That is the upstream project, which does not have this fork's options. Install from this repository and point the client at the installed program: [Getting started](GETTING_STARTED.md#1-install-with-one-command).
 
 ## "Access is denied" while installing or updating
 
-A running server holds its files. Close every MCP client (the Claude desktop app from its tray icon), then run the install command again.
+A running server holds its files. Close every MCP client (the Claude desktop app from its tray icon), then run the install command again. The installer stops with "The SAP GUI MCP server is running" in that case; `-StopRunning` stops the server for you.
+
+## The installer
+
+- **"running scripts is disabled on this system"**: start it as shown, with `-ExecutionPolicy Bypass` (or double-click `install.cmd`), which applies to that one run only.
+- **"is not plain JSON (it may contain comments)"**: the client's configuration file has comments, so the installer left it alone. Add the server by hand: [Clients](CLIENTS.md).
+- **A client was not configured**: `-Client auto` only sets up clients whose folder exists on this PC. Name it to set it up anyway, for example `-Client cursor`. The backups of changed files sit next to them (`*.bak-<date>-<time>`).
+- **"uv could not be installed"**: install uv by hand ([Getting started](GETTING_STARTED.md#2-or-install-by-hand)), open a new PowerShell window, and run the installer again.
 
 ## "Cannot connect to SAP GUI"
 

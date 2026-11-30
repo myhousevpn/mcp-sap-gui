@@ -31,46 +31,17 @@ More, with example prompts and clear limitations: [What it can do](docs/OVERVIEW
 
 ## Quick start
 
-In PowerShell on the Windows PC with SAP GUI:
+On the Windows PC with SAP GUI, close your AI clients, then run in PowerShell:
 
-1. Install uv, then open a new terminal:
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/myhousevpn/mcp-sap-gui/master/install.ps1 | iex"
+```
 
-   ```powershell
-   winget install --id=astral-sh.uv -e
-   ```
+The installer ([install.ps1](https://github.com/myhousevpn/mcp-sap-gui/blob/master/install.ps1)) installs uv if needed, installs the server as `mcp-sap-gui.exe`, checks that it starts, and adds it to the AI clients it finds: the Claude desktop app, Claude Code, Codex, Cursor, Windsurf, VS Code, Cline, Gemini CLI and Google Antigravity. It backs up every configuration file it changes. In a local copy of the repository, double-click `install.cmd` instead.
 
-2. Install the server from this repository:
+Then restart your client, log on to SAP in SAP Logon, and ask: *"Connect to my open SAP session and tell me what system I'm on."*
 
-   ```powershell
-   uv tool install --reinstall "mcp-sap-gui[screenshots,apps] @ https://github.com/myhousevpn/mcp-sap-gui/archive/refs/heads/master.zip"
-   ```
-
-   This installs `mcp-sap-gui.exe` in the folder that `uv tool dir --bin` prints, normally `C:\Users\<you>\.local\bin`.
-
-3. Add it to your MCP client as a `stdio` server whose command is that full path. In the Claude Code CLI, for example:
-
-   ```powershell
-   claude mcp add sap-gui --scope user -- "$(uv tool dir --bin)\mcp-sap-gui.exe"
-   ```
-
-   For the Claude desktop app (`%APPDATA%\Claude\claude_desktop_config.json`), Cursor, Windsurf, Cline, Gemini CLI and others:
-
-   ```json
-   {
-     "mcpServers": {
-       "sap-gui": {
-         "command": "C:\\Users\\<you>\\.local\\bin\\mcp-sap-gui.exe",
-         "args": []
-       }
-     }
-   }
-   ```
-
-   Every client: [Clients](https://github.com/myhousevpn/mcp-sap-gui/blob/master/docs/CLIENTS.md).
-
-4. Log on to SAP in SAP Logon, restart the client, then ask: *"Connect to my open SAP session and tell me what system I'm on."*
-
-Step by step, from a local clone, updating and uninstalling: [Getting started](https://github.com/myhousevpn/mcp-sap-gui/blob/master/docs/GETTING_STARTED.md).
+Options (`-AutoSave`, `-ReadOnly`, `-Client`, `-Uninstall`, ...), installing by hand, updating: [Getting started](https://github.com/myhousevpn/mcp-sap-gui/blob/master/docs/GETTING_STARTED.md). Setting up a client by hand: [Clients](https://github.com/myhousevpn/mcp-sap-gui/blob/master/docs/CLIENTS.md).
 
 ## Safety
 
