@@ -4,7 +4,7 @@ Some actions wait for your answer before they reach SAP. The server asks the que
 
 ## What asks
 
-**A save asks** (unless the server was started with `--auto-save`). It covers the standard ways to save:
+**A save asks** (unless the server was started with [`--auto-save`](#auto-save)). It covers the standard ways to save:
 
 - `F11` / the Save key, and the Save button in the toolbar (`wnd[0]/tbar[0]/btn[11]`);
 - on a popup: a Save button, Yes or OK on a popup about saving, and any answer except Cancel to a popup whose question the server cannot read (SAP shows some questions in a browser control that scripting cannot read: the question then tells you to check the SAP window).
@@ -36,11 +36,23 @@ Three more rules protect the answer:
 
 ## Clients that cannot show the questions
 
-The question has to reach you. Some clients never show MCP elicitation dialogs: the Claude desktop app (Chat / Cowork / Code tab) often declines them without displaying anything ([Clients](CLIENTS.md)).
+The question has to reach you. Some clients never show MCP confirmation questions: the Claude desktop app declines them without showing anything (Code tab) or does not support them (Chat and Cowork), and other clients may do the same ([Clients](CLIENTS.md)).
 
-**Windows desktop dialog fallback:** When MCP elicitation is not available or is answered too quickly (no person saw a dialog), the server automatically shows a native Windows Yes/No MessageBox on the desktop so you can still approve or reject the save. This makes confirmations work in Claude Desktop without requiring `--auto-save`.
+**For a save, the server then asks on the Windows desktop.** When the client cannot show the question, or answers faster than a person can (a sign that nobody saw it), the server shows the same question in a native Windows Yes/No dialog, on top of the other windows:
 
-For fully unattended runs during testing you can still use `--auto-save`. A confirmation point cannot be switched off in a client that cannot show dialogs, since switching it off also asks.
+- **Yes** sends the save; the result carries `confirmed_by_user: true`, as after a yes in the client.
+- **No** is the default button, so pressing Enter does not save. No sends nothing, and the error says that you declined in the Windows dialog.
+- **No answer within 120 seconds** counts as no.
+
+This covers every save that asks: F11, the Save button and popup answers that may save. The dialog needs an interactive Windows desktop. Where none exists, or with `--no-windows-dialog` (or `MCP_SAP_GUI_WINDOWS_DIALOG=0`), the save is refused as before, with an error that says why.
+
+**Other confirmation points cannot be answered in such a client:** a call at `transactions`, `batch_fields`, `field_writes`, `all_writes` or `attach` is refused there, and a point cannot be switched off either, since switching it off also asks. Switch them on only in a client that shows the questions.
+
+## Auto-save
+
+`--auto-save` sends saves without asking anyone: no question in the client, no Windows dialog. The result says `auto_saved: true`, and the audit log records `auto_saved`. The other protections stay: a save still goes only to the screen it was read for (`action: changed` otherwise), the transaction policy and read-only mode still apply, and confirmation points you switched on still ask.
+
+Use it for unattended end-to-end tests (UAT, functional, regression) on a test system, never on production.
 
 ## Switching points on and off
 
@@ -54,7 +66,7 @@ Ask the assistant to *"show me the values first"*: `sap_preview` shows the curre
 
 ## In the audit log
 
-With `--audit-log`, every question and answer gets a `confirmation` line: the point, the tool, the outcome (`asked`, `accepted`, `declined`, `changed`, `replayed`, `unsolicited_answer`, `invalid_answer`, `unsupported_client`, `auto_saved`), and `elapsed_ms`, how long the answer took. An answer faster than a person also has `no_dialog: true`, and a refused yes `client_answer: "accept"`. The other audit lines: [Security guide](SECURITY_GUIDE.md#audit-log).
+With `--audit-log`, every question and answer gets a `confirmation` line: the point, the tool, the outcome (`asked`, `accepted`, `declined`, `changed`, `replayed`, `unsolicited_answer`, `invalid_answer`, `unsupported_client`, `auto_saved`, and `windows_dialog_yes`, `windows_dialog_no` or `windows_dialog_timeout` for an answer in the Windows dialog), and `elapsed_ms`, how long the answer took. An answer faster than a person also has `no_dialog: true`, and a refused yes `client_answer: "accept"`. The other audit lines: [Security guide](SECURITY_GUIDE.md#audit-log).
 
 ## Known gaps
 

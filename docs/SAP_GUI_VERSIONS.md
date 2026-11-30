@@ -63,8 +63,8 @@ Two environment variables, set in the MCP client's server definition
 {
   "mcpServers": {
     "sap-gui": {
-      "command": "uvx",
-      "args": ["mcp-sap-gui"],
+      "command": "C:\\Users\\<you>\\.local\\bin\\mcp-sap-gui.exe",
+      "args": [],
       "env": {
         "MCP_SAP_GUI_DISABLE_OBJECT_TREE": "table",
         "MCP_SAP_GUI_TRACE_FILE": "C:\\Temp\\sap-object-tree.log"

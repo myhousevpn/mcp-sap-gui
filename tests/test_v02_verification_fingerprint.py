@@ -196,7 +196,7 @@ class TestT06T07TransactionPolicyContract:
         # MM03 must remain allowed for the live agent flow
         assert srv._is_transaction_blocked("MM03") is False
 
-    @pytest.mark.parametrize("blocked", ["SE80", "SU01", "SE16N", "PFCG"])
+    @pytest.mark.parametrize("blocked", ["SE80", "SU01", "SE38", "PFCG"])
     def test_t07_restricted_transactions_are_blocked(self, srv, blocked):
         assert srv._is_transaction_blocked(blocked) is True
 

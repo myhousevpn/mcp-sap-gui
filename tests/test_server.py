@@ -82,7 +82,7 @@ class TestTransactionBlocking:
     def test_blocked_with_star_prefix(self, srv):
         """Stripping /* prefix still detects blocked transaction."""
         assert srv._is_transaction_blocked("/*SU01") is True
-        assert srv._is_transaction_blocked("/*SE16N") is True
+        assert srv._is_transaction_blocked("/*SE38") is True
 
     def test_blocked_with_whitespace(self, srv):
         """Leading/trailing whitespace is stripped before checking."""
@@ -103,15 +103,17 @@ class TestTransactionBlocking:
         """
         assert srv._is_transaction_blocked("NOTIF") is False
         assert srv._is_transaction_blocked("NOOP") is False
-        # SE16N IS in the blocklist - verify it's still correctly blocked
-        assert srv._is_transaction_blocked("SE16N") is True
-        # SE16 (without N suffix) is NOT in the blocklist
+        # SE38 IS in the blocklist; SE38N is another code
+        assert srv._is_transaction_blocked("SE38") is True
+        assert srv._is_transaction_blocked("SE38N") is False
+        # The table display tools are open out of the box
+        assert srv._is_transaction_blocked("SE16N") is False
         assert srv._is_transaction_blocked("SE16") is False
 
     def test_all_default_blocked(self, srv):
         """All default blocked transactions are correctly blocked."""
         blocked = [
-            "SU01", "SU10", "SU01D", "PFCG", "SU53", "SM21", "ST22", "SE16N",
+            "SU01", "SU10", "SU01D", "PFCG", "SU53", "SM21", "ST22",
             "SE38", "SA38", "SE80", "STMS", "SCC4", "RZ10", "RZ11",
             "SM36", "SM49", "SM59", "SM69",
         ]
@@ -1220,7 +1222,13 @@ class TestNormalizeTransaction:
     def test_unknown_raises_valueerror(self):
         from mcp_sap_gui.prompts import normalize_transaction
         with pytest.raises(ValueError, match="Unknown transaction"):
-            normalize_transaction("SE16")
+            normalize_transaction("show me the orders")
+
+    def test_any_transaction_code_is_accepted(self):
+        from mcp_sap_gui.prompts import normalize_transaction
+        assert normalize_transaction("va03") == "VA03"
+        assert normalize_transaction("/nFB03") == "FB03"
+        assert normalize_transaction("/SCWM/PRDO") == "/SCWM/PRDO"
 
 
 # ===========================================================================
@@ -1305,9 +1313,16 @@ class TestTransactionGuideTool:
 
     @pytest.mark.asyncio
     async def test_unknown_transaction_raises(self, srv):
-        """An unrecognised transaction string raises ValueError."""
+        """A string that is not a transaction code raises ValueError."""
         with pytest.raises(ValueError, match="Unknown transaction"):
-            await srv.sap_get_transaction_guide(transaction="nonexistent")
+            await srv.sap_get_transaction_guide(transaction="not a code")
+
+    @pytest.mark.asyncio
+    async def test_other_transaction_codes_get_the_generic_guide(self, srv):
+        result = await srv.sap_get_transaction_guide(transaction="nonexistent")
+        assert result["transaction"] == "NONEXISTENT"
+        assert result["generic"] is True
+        assert 'sap_execute_transaction("NONEXISTENT")' in result["guide"]
 
 
 # ===========================================================================
@@ -1513,7 +1528,7 @@ class TestServerConfig:
         assert config.read_only is False
         assert config.allowed_transactions is None
         assert "SU01" in config.blocked_transactions
-        assert "SE16N" in config.blocked_transactions
+        assert "SE16N" not in config.blocked_transactions
         assert "SE80" in config.blocked_transactions
         assert "SM49" in config.blocked_transactions
         assert config.max_table_rows == 500

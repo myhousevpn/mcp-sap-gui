@@ -869,7 +869,7 @@ class TestPolicyOrdering:
         controller.set_field.assert_not_called()
 
     async def test_blocked_transaction_wins_without_eliciting(self, srv):
-        args = {"tcode": "SE16N"}
+        args = {"tcode": "SE38"}
 
         ungated, _, _ = await self._call(
             srv, [], "sap_execute_transaction", args, {"execute_transaction": {"ok": 1}},
@@ -884,12 +884,12 @@ class TestPolicyOrdering:
         assert _text(gated) == _text(ungated)
         assert elicitor.messages == []
         # The blocked t-code never reaches the approval dialog.
-        assert "SE16N" not in "".join(elicitor.messages)
+        assert "SE38" not in "".join(elicitor.messages)
         controller.execute_transaction.assert_not_called()
 
     async def test_okcode_bypass_wins_without_eliciting(self, srv):
         """A blocked t-code smuggled through the OK-code field rejects first."""
-        args = {"field_id": "wnd[0]/tbar[0]/okcd", "value": "/nSE16N"}
+        args = {"field_id": "wnd[0]/tbar[0]/okcd", "value": "/nSE38"}
 
         ungated, _, _ = await self._call(
             srv, [], "sap_set_field", args, {"set_field": {"status": "ok"}},

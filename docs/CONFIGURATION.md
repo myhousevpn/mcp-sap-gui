@@ -1,20 +1,20 @@
 # Configuration
 
-Options go after the package name in the client's server configuration, for example:
+Options go in the arguments of the client's server configuration, for example:
 
 ```json
 {
   "mcpServers": {
     "sap-gui": {
-      "command": "uvx",
-      "args": ["mcp-sap-gui[screenshots]", "--confirm", "field_writes", "--audit-log", "C:\\sap\\audit.jsonl"],
+      "command": "C:\\Users\\<you>\\.local\\bin\\mcp-sap-gui.exe",
+      "args": ["--confirm", "field_writes", "--audit-log", "C:\\sap\\audit.jsonl"],
       "env": { "MCP_SAP_GUI_STRICT_ERRORS": "1" }
     }
   }
 }
 ```
 
-`uvx "mcp-sap-gui[screenshots]" --help` lists them all. The server reads them once at startup: to change one, change the configuration and restart the client.
+`mcp-sap-gui --help` lists them all (installing: [Getting started](GETTING_STARTED.md)). The server reads them once at startup: to change one, change the configuration and restart the client.
 
 ## Options
 
@@ -23,7 +23,8 @@ Options go after the package name in the client's server configuration, for exam
 | `--read-only` | Refuses every tool that can change something: field writes, buttons, transactions, keys, table and tree actions. Reading works |
 | `--profile exploration\|operator\|full` | Which tools the assistant sees at all (default `full`). See [Profiles](#profiles) |
 | `--confirm POINT ...` | Confirmation points for every chat: `transactions`, `batch_fields`, `field_writes`, `all_writes`, `attach`. A chat can add points but never remove these. See [Confirmations](CONFIRMATIONS.md) |
-| `--auto-save` | Disable the always-on save confirmation. Saves (F11, Save button, save-shaped popups) proceed without asking. Intended for end-to-end testing, UAT, functional testing and Claude Desktop. Use only on non-production systems. Without this flag, a Windows MessageBox fallback is used when MCP elicitation is not shown. |
+| `--auto-save` | Saves without asking anyone: F11, the Save button and popup answers that may save are sent at once, and the result says `auto_saved: true`. A save still goes only to the screen it was read for. For unattended end-to-end tests (UAT, functional, regression) on test systems; never on production. See [Confirmations](CONFIRMATIONS.md#auto-save) |
+| `--no-windows-dialog` | When the client cannot show the save question, refuse the save instead of asking in a Windows Yes/No dialog. For a server without an interactive desktop. See [Confirmations](CONFIRMATIONS.md#clients-that-cannot-show-the-questions) |
 | `--policy-preset default\|abap-dev\|strict` | Which transactions the assistant may start (default: the preset named in the policy file, else `default`) |
 | `--policy-file FILE` | A JSON transaction policy with your own blocks and allows |
 | `--allowed-transactions T ...` | Older allowlist; it restricts on top of the policy |
@@ -47,13 +48,14 @@ Set them in the client's server configuration (`env`, as in the example above).
 |---|---|
 | `MCP_SAP_GUI_POLICY_FILE` | The policy file, when `--policy-file` is not given. Without either, the server reads `%APPDATA%\mcp-sap-gui\policy.json` if it exists |
 | `MCP_SAP_GUI_STRICT_ERRORS=1` | The same as `--strict-errors` |
+| `MCP_SAP_GUI_WINDOWS_DIALOG=0` | The same as `--no-windows-dialog` |
 | `MCP_SAP_GUI_DISABLE_OBJECT_TREE`, `MCP_SAP_GUI_TRACE_FILE` | Switches for a SAP GUI build that misbehaves on one-call reads: [SAP GUI versions](SAP_GUI_VERSIONS.md#switches-for-a-misbehaving-sap-gui-build) |
 | `PREFAB_BUNDLED_RENDERER=1` | Builds the preview card without loading its renderer from a CDN: [Preview cards](#preview-cards) |
-| `SAP_USER`, `SAP_PASSWORD`, `SAP_CLIENT`, `SAP_LANGUAGE` | Logon data for `sap_connect`. Passwords are never a tool parameter and never reach the client or the audit log. Logging on in SAP Logon yourself and attaching with `sap_connect_existing` is the safer way, since these values sit in a configuration file in plain text. In a source checkout a `.env` file in the repository root works too |
+| `SAP_USER`, `SAP_PASSWORD`, `SAP_CLIENT`, `SAP_LANGUAGE` | Logon data for `sap_connect`. Passwords are never a tool parameter and never reach the client or the audit log. Logging on in SAP Logon yourself and attaching with `sap_connect_existing` is the safer way, since these values sit in a configuration file in plain text. When the server runs from a source checkout (`uv run`), a `.env` file in the repository root works too |
 
 ## Extras
 
-The package has optional parts, chosen in square brackets: `mcp-sap-gui[screenshots,apps]`.
+The package has optional parts, chosen in square brackets: `mcp-sap-gui[screenshots,apps]`. The install commands in [Getting started](GETTING_STARTED.md) include `screenshots` and `apps`; add `code-mode` there for `--code-mode`.
 
 | Extra | What it adds |
 |---|---|
@@ -82,8 +84,8 @@ Most SAP failures come back as a normal result with an `error` key, so a client 
 stdio is the default and has no network surface: the client starts the server and talks to it directly. With `--transport http` the server listens on `127.0.0.1:8000`:
 
 ```powershell
-uvx "mcp-sap-gui[screenshots]" --transport http
-uvx "mcp-sap-gui[screenshots]" --transport http --host 0.0.0.0 --port 9000 --allowed-host sap-box
+mcp-sap-gui --transport http
+mcp-sap-gui --transport http --host 0.0.0.0 --port 9000 --allowed-host sap-box
 ```
 
 - A request addressed to a host name other than localhost, 127.0.0.1, the bound address or an `--allowed-host` is refused, and so is a browser request from another origin unless it is listed with `--allowed-origin`. That stops a web page from reaching the server through DNS rebinding. MCP clients send no `Origin` header and are not affected.
@@ -94,7 +96,7 @@ The HTTP transport has no authentication of its own: never make it reachable fro
 
 ## Preview cards
 
-`sap_preview` always returns a written summary and the screenshot, so it works in every client. Clients that support MCP Apps (for example VS Code with Copilot) show a card with the screenshot and a table of the values about to be written instead. Install the `apps` extra for that: `uvx "mcp-sap-gui[screenshots,apps]"`.
+`sap_preview` always returns a written summary and the screenshot, so it works in every client. Clients that support MCP Apps (for example VS Code with Copilot) show a card with the screenshot and a table of the values about to be written instead. Install the `apps` extra for that (the commands in [Getting started](GETTING_STARTED.md#1-install-with-one-command) do).
 
 By default the card loads its renderer from the jsDelivr CDN, so on a PC without internet access the card silently does not render. `PREFAB_BUNDLED_RENDERER=1` in the server's environment makes the renderer self-contained (about 6.3 MB inline, no third-party domains).
 
@@ -103,5 +105,5 @@ By default the card loads its renderer from the jsDelivr CDN, so on a PC without
 `--code-mode` (with the `code-mode` extra) replaces the tool list with four meta-tools (`search`, `get_schema`, `tags`, `execute`): the assistant writes a short script that chains SAP calls in a sandbox. It is faster and cheaper on long chained flows such as full table dumps, and slower on quick questions. The confirmation questions and the transaction policy apply inside the sandbox too; on MCP 2026-07-28 a script cannot ask a question, so an action that needs one is refused there and has to be called directly. The audit log records a script by its hash and size, not its text, and each call it makes on a line of its own ([Audit log](SECURITY_GUIDE.md#audit-log)).
 
 ```powershell
-uvx "mcp-sap-gui[screenshots,code-mode]" --code-mode
+mcp-sap-gui --code-mode
 ```

@@ -9,7 +9,7 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 | Safeguard | What it does | Set with |
 |---|---|---|
 | [Transaction policy](#transaction-policy) | Which transactions the assistant may start | `--policy-preset`, `--policy-file` |
-| [Confirmations](CONFIRMATIONS.md) | Saves always wait for your yes; confirmation points add more | `--confirm`, or in the chat |
+| [Confirmations](CONFIRMATIONS.md) | Saves wait for your yes, in the client or in a Windows dialog; confirmation points add more | `--confirm`, or in the chat; `--auto-save` turns the save question off |
 | [Read-only mode](CONFIGURATION.md#options) | Refuses every tool that can change something | `--read-only` |
 | [Profiles](CONFIGURATION.md#profiles) | Which tools the assistant sees at all | `--profile` |
 | [Audit log](#audit-log) | Every call, question and answer as JSON lines | `--audit-log` |
@@ -23,7 +23,8 @@ Every tool is tagged `read` or `write` and carries the MCP hints `readOnlyHint` 
 
 The policy decides which transactions an assistant may start. What is dangerous depends on who runs the server against which system, so it is configurable.
 
-- **`--policy-preset default`** (the default) blocks user and role administration (`SU01`, `SU10`, `SU01D`, `PFCG`, `SU53`), logs and dumps (`SM21`, `ST22`), development and program execution (`SE38`, `SA38`, `SE80`, `SE37`, `SE16N`), and system administration (`STMS`, `SCC4`, `RZ10`, `RZ11`, `SM36`, `SM49`, `SM69`, `SM59`, `STRUST`, `SICF`, `SM01`, `SM18`, `SM19`). Customizing and display work (`SM30`, `SM34`, `SPRO`, `SE16`, `SE11`) stays open.
+- **`--policy-preset default`** (the default) blocks user and role administration (`SU01`, `SU10`, `SU01D`, `PFCG`, `SU53`), logs and dumps (`SM21`, `ST22`), development and program execution (`SE38`, `SA38`, `SE80`, `SE37`), and system administration (`STMS`, `SCC4`, `RZ10`, `RZ11`, `SM36`, `SM49`, `SM69`, `SM59`, `STRUST`, `SICF`, `SM01`, `SM18`, `SM19`). Customizing and display work (`SM30`, `SM34`, `SPRO`, `SE16N`, `SE16`, `SE16H`, `SE11`) and every business transaction stay open.
+- **SE16N is for display only.** Its edit mode, the function code `&SAP_EDIT` in the command field, is always refused, whatever the preset or policy file: it changes table contents directly, without the application's checks. To keep the assistant out of SE16N altogether, block it in a policy file: `{"block": ["SE16N"]}`.
 - **`--policy-preset abap-dev`** additionally allows `SA38`, `SE11` and `SE80`, for developers testing their own programs.
 - **`--policy-preset strict`** blocks everything the policy file does not allow: an allowlist.
 - **`--policy-file policy.json`** adds to the preset: `{"preset": "abap-dev", "block": ["ZHR*"], "allow": ["SM59"]}`. Entries are transaction codes or patterns (`SU*`, `/SCWM/*`), and `allow` always wins over `block`. Without the option the server reads `$MCP_SAP_GUI_POLICY_FILE`, else `%APPDATA%\mcp-sap-gui\policy.json` if it exists. Keep the file outside the assistant's workspace, so it cannot edit it.
@@ -62,7 +63,8 @@ It is a guardrail against an assistant's mistakes, not a security boundary: a bl
 - **Scripting per user, not for everyone:** `sapgui/user_scripting_per_user` with the `S_SCR` authorization limits scripting to named users ([Preparing SAP](SAP_SETUP.md#where-scripting-is-restricted)).
 - **`--read-only`** for looking things up, and an allowlist (`--policy-preset strict` with a policy file) for repeated automation.
 - **`--audit-log`** on the server, together with SAP's own logging.
-- **A client that shows the confirmation questions** ([Clients](CLIENTS.md)), so that saves need your yes.
+- **A client that shows the confirmation questions** ([Clients](CLIENTS.md)), so that saves need your yes. In a client that does not, the Windows dialog asks instead.
+- **No `--auto-save` outside test systems.** It sends saves without asking anyone.
 - **Never make the HTTP transport reachable for users or machines you do not trust.** stdio, the default, has no network surface.
 
 ## For Basis and security teams

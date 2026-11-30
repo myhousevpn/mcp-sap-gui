@@ -61,3 +61,26 @@ jobs:
       - name: Build package
         if: matrix.python-version == '3.12'
         run: uv build
+
+  # install.ps1 end to end: install from this checkout, add it to a Claude
+  # desktop configuration, update, uninstall. Once per PowerShell edition.
+  installer:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: ["powershell", "pwsh"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Test install.ps1 (Windows PowerShell 5.1)
+        if: matrix.shell == 'powershell'
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\test_install.ps1
+
+      - name: Test install.ps1 (PowerShell 7)
+        if: matrix.shell == 'pwsh'
+        shell: cmd
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\test_install.ps1
