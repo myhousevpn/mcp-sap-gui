@@ -1,16 +1,23 @@
 ## Unreleased
 
-### Fixed
-- `sap_screenshot` now prefers PrintWindow (pywin32) to capture the correct SAP GUI window by handle. Avoids capturing other applications on top, wrong Business Client tabs, or black images from minimized windows. Falls back to HardCopy if PrintWindow is unavailable. Result includes a `capture` field. Minimized/invisible windows raise a clear error. Addresses issue #49 from the upstream project.
-
+Changes in this fork (myhousevpn/mcp-sap-gui) since upstream 0.6.1.
 
 ### Added
-- `--auto-save` flag to skip the always-on save confirmation (useful for UAT / functional / end-to-end testing and Claude Desktop).
-- Windows MessageBox fallback: when an MCP client (notably Claude Desktop) does not show elicitation dialogs, a native Yes/No dialog appears on the desktop so saves can still be approved or rejected.
-- Clear **Recommended use** and **Known limitations** sections in the documentation.
+
+- **Saves work in clients that cannot show the server's question.** When the client has no MCP confirmation questions (the Claude desktop app, and possibly Cursor, Windsurf and others), or answers faster than a person can, the save question (F11, the Save button, popup answers that may save) is shown in a native Windows Yes/No dialog on the desktop. "No" is the default button, and no answer within 120 seconds counts as no. The dialog runs outside the server's event loop. Without an interactive desktop, or with the new `--no-windows-dialog` (or `MCP_SAP_GUI_WINDOWS_DIALOG=0`), the save fails closed as before. Audit outcomes: `windows_dialog_yes`, `windows_dialog_no`, `windows_dialog_timeout`. Other confirmation points are unchanged: a client that cannot show them still refuses those calls.
+- **`--auto-save`** sends saves without asking anyone, for unattended end-to-end tests on test systems. The result says `auto_saved: true` (not `confirmed_by_user`), and the audit log records `auto_saved`. A save still goes only to the screen it was read for, and the transaction policy, read-only mode and confirmation points still apply.
+- **Transaction guides for SE16N, SPRO and any other transaction.** `sap_get_transaction_guide("SE16N")` (aliases `SE16`, `SE16H`, `data browser`, `table display`) covers the table name, Maximum No. of Hits, the selection criteria table, reading the result grid or list, and leading zeros. `sap_get_transaction_guide("SPRO", task="<activity>")` (aliases `IMG`, `customizing`) finds and runs an IMG activity and points to the SM30 guide for the screen it opens. Every other transaction code (`VA03`, `/nFB03`, `/SCWM/PRDO`) gets a generic guide and `generic: true`, instead of an "Unknown transaction" error. The server instructions name the tool.
 
 ### Changed
-- Documentation updated (English) for Claude Desktop optimization, testing use cases, and explicit limitations.
+
+- **SE16N is no longer blocked by the `default` and `abap-dev` presets.** It is the everyday way to display table contents. Its edit mode, the function code `&SAP_EDIT` in the command field, is now always refused, whatever the preset or policy file. To block SE16N again, add it to a policy file: `{"block": ["SE16N"]}`. The `strict` preset still blocks it.
+- **Installation from this fork.** [Getting started](docs/GETTING_STARTED.md) installs the server with `uv tool install` from this repository (a GitHub ZIP, no git needed, or a local clone) and points every client at the installed `mcp-sap-gui.exe`. [Clients](docs/CLIENTS.md) adds the Claude desktop app, Cursor, Windsurf, Cline and Gemini CLI. The PyPI package is the upstream project and does not know this fork's options: a client started with `uvx mcp-sap-gui --auto-save` failed at startup.
+- `sap_screenshot` prefers Win32 PrintWindow, which captures the SAP window even when another window covers it, and falls back to HardCopy. The result says `capture: "printwindow"` or `"hardcopy"`. A minimized window returns an error.
+- [What it can do](docs/OVERVIEW.md) has **Recommended use** and **Known limitations** sections.
+
+### Fixed
+
+- The first version of the Windows dialog and `--auto-save` broke nine tests and the lint check. It also blocked the server while the dialog was open, had no timeout, made "Yes" the default button, and reported `confirmed_by_user` for a save nobody approved. The screenshot capture treated any handle-like value as a window handle (on Windows, a test double made it fail), and it did not release its GDI handles when a capture failed.
 
 ## 0.6.1 — 2026-11-16
 

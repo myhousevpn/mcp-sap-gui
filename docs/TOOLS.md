@@ -24,7 +24,7 @@ A confirmation point is a category of write operations that waits for the user's
 
 | Point | Gated tools |
 |---|---|
-| `save` | `sap_send_key("F11")` / `sap_send_key("Save")` and `sap_press_button` on the Save toolbar button (`wnd[0]/tbar[0]/btn[11]`). On popups (`sap_handle_popup`, or `sap_press_button` on a popup button): a Save button, Yes/OK on a popup about saving, and any answer but Cancel to a popup question the server cannot read. Always on, cannot be turned off |
+| `save` | `sap_send_key("F11")` / `sap_send_key("Save")` and `sap_press_button` on the Save toolbar button (`wnd[0]/tbar[0]/btn[11]`). On popups (`sap_handle_popup`, or `sap_press_button` on a popup button): a Save button, Yes/OK on a popup about saving, and any answer but Cancel to a popup question the server cannot read. Always on, cannot be turned off in a chat; only the server option `--auto-save` turns it off. A client that cannot show the question gets it as a Windows Yes/No dialog |
 | `transactions` | `sap_execute_transaction` |
 | `batch_fields` | `sap_set_batch_fields` |
 | `field_writes` | `sap_set_field`, `sap_modify_cell`, `sap_set_textedit`, `sap_select_checkbox`, `sap_select_radio_button`, `sap_select_combobox_entry` |
@@ -58,8 +58,8 @@ Preferred usage: use `sap_connect_existing` when the user is already logged in t
 
 | Tool | Description |
 |------|-------------|
-| `sap_execute_transaction` | Execute a transaction code such as `MM03`, `VA01`, or `/SCWM/MON` subject to the active [transaction policy](SECURITY_GUIDE.md#transaction-policy). A bare `/n` leaves the current transaction |
-| `sap_send_key` | Send SAP keys such as `Enter`, function keys, `Back`, `Save`, or `Ctrl+F` / `Ctrl+G` / `Ctrl+P`; `F11` / `Save` requires explicit confirmation via elicitation-capable clients. A key the screen does not accept is not sent: the response lists `available_keys` |
+| `sap_execute_transaction` | Execute a transaction code such as `MM03`, `VA01`, `SE16N`, `SM30`, `SPRO` or `/SCWM/MON` subject to the active [transaction policy](SECURITY_GUIDE.md#transaction-policy). A bare `/n` leaves the current transaction, `/o` opens a new window |
+| `sap_send_key` | Send SAP keys such as `Enter`, function keys, `Back`, `Save`, or `Ctrl+F` / `Ctrl+G` / `Ctrl+P`; `F11` / `Save` asks the user first (in the client, else in a Windows dialog; not under `--auto-save`). A key the screen does not accept is not sent: the response lists `available_keys` |
 | `sap_get_screen_info` | Read current screen info including transaction, program, screen number, title, status, and active window. `message_has_long_text` / `message_as_popup` appear when set, and so do `subscreens` (the sub-screens on the window as `program:dynnr`, outer first: an RF step, a tab page or a detail area, which `program` / `screen_number` do not show) `cursor` (the ID of the field the cursor is in; a redisplay without a message, e.g. for an empty required field, moves it) and `buttons` (the pushbuttons with a text in the main window's user area as `{ID: text}`: RF menu pages differ only in these, and an F-key button can change its meaning, "F1 Logoff" or "F1 Save"; left out above 15 buttons). Every action response carries the same screen info |
 
 ## Fields And UI Elements
@@ -151,7 +151,7 @@ Every action tool also reports a popup that it opened: `screen.popup` carries th
 | Tool | Description |
 |------|-------------|
 | `sap_get_screen_elements` | Enumerate screen elements, optionally by container or filter. Reports `docking_containers` when the window has any. A table control is one element, and a classic list is reported under `lists` without its cells (`expand_tables=true` lists the cells of both); a dropdown reports its selected `key` and the entry's text, a radio button or checkbox `selected`, a shell (type `GuiShell`) its `subtype` (`Tree`, `GridView`, `TextEdit`, ...). `type_filter` finds a shell by its class (`GuiTree`, `GuiGridView`), its bare subtype, or every shell by `GuiShell`; IDs are returned in the short `wnd[0]/...` form |
-| `sap_screenshot` | Capture a screenshot of the active SAP window. Prefers PrintWindow (via pywin32) for reliable capture of the correct session window (avoids other windows, hidden tabs, or black minimized captures); falls back to HardCopy. Result includes `capture: "printwindow"` or `"hardcopy"`. Minimized or invisible windows return a clear error. `save_path` also writes a full-resolution PNG (never overwrites an existing file) and returns its path and pixel size; `inline=false` skips the image when only the file is needed |
+| `sap_screenshot` | Capture a screenshot of the topmost SAP window of the session. Prefers Win32 PrintWindow, which captures that window even when another window covers it, and falls back to SAP GUI's HardCopy; the result says which (`capture: "printwindow"` or `"hardcopy"`). A minimized window returns an error. `save_path` also writes a full-resolution PNG (never overwrites an existing file) and returns its path and pixel size; `inline=false` skips the image when only the file is needed |
 
 ## Preview
 
@@ -177,7 +177,7 @@ and the pending-values table (requires the optional `apps` extra; see
 
 | Tool | Description |
 |------|-------------|
-| `sap_get_transaction_guide` | Return a generic, read-first guide for a supported transaction: `/SCWM/MON` (aliases `SCWM/MON`, `warehouse monitor`) or `SM30` for table/view maintenance and view clusters (aliases `SM34`, `table maintenance`, `view cluster`) |
+| `sap_get_transaction_guide` | Return a read-first guide for a transaction: `SE16N` for table display (aliases `SE16`, `SE16H`, `data browser`), `SM30` for table/view maintenance and view clusters (aliases `SM34`, `table maintenance`, `view cluster`), `SPRO` for IMG activities (aliases `IMG`, `customizing`; the activity name goes in `task`), `/SCWM/MON` (aliases `SCWM/MON`, `warehouse monitor`). Any other transaction code returns a generic guide (`generic: true`) |
 
 ## Recommended Usage Patterns
 

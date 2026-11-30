@@ -8,6 +8,7 @@ reduce agent errors by prescribing the correct tool sequence.
 Register on the server with: register_prompts(mcp)
 """
 
+import re
 from typing import Literal
 
 from fastmcp import FastMCP
@@ -23,8 +24,8 @@ WORKFLOW_TARGET_PARAMETERS = {
     "table_export": "table_id",
     "spro_navigate": "activity_name",
 }
-TRANSACTION_GUIDE_NAMES = ("/SCWM/MON", "SM30")
-TransactionGuideName = Literal["/SCWM/MON", "SM30"]
+TRANSACTION_GUIDE_NAMES = ("/SCWM/MON", "SM30", "SE16N", "SPRO")
+TransactionGuideName = Literal["/SCWM/MON", "SM30", "SE16N", "SPRO"]
 
 # Alias → canonical transaction mapping (all keys lowercase)
 _TRANSACTION_ALIASES: dict[str, str] = {
@@ -39,22 +40,55 @@ _TRANSACTION_ALIASES: dict[str, str] = {
     "view maintenance": "SM30",
     "view cluster": "SM30",
     "customizing view": "SM30",
+    # The table display tools share one guide.
+    "se16n": "SE16N",
+    "se16": "SE16N",
+    "se16h": "SE16N",
+    "data browser": "SE16N",
+    "table display": "SE16N",
+    "general table display": "SE16N",
+    # The customizing tree.
+    "spro": "SPRO",
+    "img": "SPRO",
+    "customizing": "SPRO",
+    "sap reference img": "SPRO",
 }
+
+# A transaction code without a guide of its own gets the generic guide:
+# letters, digits and '_', optionally in a /NAMESPACE/, after /n or /o.
+_TCODE_PREFIX_RE = re.compile(r"^(?:/(?:N|O)\s*)+", re.IGNORECASE)
+_TCODE_RE = re.compile(r"^/?[A-Z0-9_]{1,20}(?:/[A-Z0-9_]{1,20})*$")
 
 
 def normalize_transaction(raw: str) -> str:
     """Normalize a transaction name or human-friendly alias to its canonical form.
 
-    Raises ``ValueError`` for unrecognised inputs.
+    A known guide or alias returns its canonical name; any other transaction
+    code (``VA03``, ``/nFB03``, ``/SCWM/PRDO``) returns the code itself,
+    uppercased, for the generic guide. Raises ``ValueError`` for anything
+    that is neither.
     """
-    canonical = _TRANSACTION_ALIASES.get(raw.strip().lower())
+    text = raw.strip() if isinstance(raw, str) else ""
+    canonical = _TRANSACTION_ALIASES.get(text.lower())
     if canonical is not None:
         return canonical
+    code = _TCODE_PREFIX_RE.sub("", text).strip().upper()
+    canonical = _TRANSACTION_ALIASES.get(code.lower())
+    if canonical is not None:
+        return canonical
+    if code and _TCODE_RE.fullmatch(code):
+        return code
     raise ValueError(
-        f"Unknown transaction {raw!r}. "
-        f"Supported transactions: {', '.join(TRANSACTION_GUIDE_NAMES)}. "
+        f"Unknown transaction {raw!r}: not a transaction code. "
+        f"Guides: {', '.join(TRANSACTION_GUIDE_NAMES)}, and a generic guide "
+        "for any other transaction code (e.g. 'VA03'). "
         f"Also accepted: {', '.join(sorted(a for a in _TRANSACTION_ALIASES if a not in {t.lower() for t in TRANSACTION_GUIDE_NAMES}))}"
     )
+
+
+def is_specific_guide(canonical: str) -> bool:
+    """True when *canonical* has a guide of its own (not the generic one)."""
+    return canonical in TRANSACTION_GUIDE_NAMES
 
 # ---------------------------------------------------------------------------
 # Guide text generators (shared by prompts and the workflow-guide tool)
@@ -529,20 +563,198 @@ and ask; change the field first if it is wrong. Never confirm it blindly.
 """
 
 
+def _task_note(task: str) -> str:
+    return (
+        f"Keep the user goal in mind while navigating: {task}.\n\n"
+        if task.strip()
+        else ""
+    )
+
+
+def render_se16n_transaction_guide(task: str = "") -> str:
+    """Return a read-only guide for the table display tools (SE16N, SE16, SE16H)."""
+    return f"""\
+Use this guide for the **general table display** (`SE16N`) and the other data \
+browsers (`SE16`, `SE16H`). They show the contents of a database table.
+
+{_task_note(task)}## Usage mode
+- **Display only.** These tools read tables. The server refuses SE16N's edit \
+mode (`&SAP_EDIT`) whatever the policy: change data in the business transaction \
+or in `SM30`, never here.
+- Element IDs differ between releases: discover every field and button, do not \
+type IDs from memory.
+
+## Step 1 — Open the transaction
+```
+sap_execute_transaction("SE16N")
+```
+- If the call says the transaction is blocked by the policy, stop and tell the \
+user: only they can change the policy.
+
+## Step 2 — Enter the table name
+```
+sap_get_screen_elements(changeable_only=true, type_filter="GuiCTextField,GuiTextField")
+```
+- The field labelled **Table** takes the table name (e.g. `MARA`, `BKPF`, `T001`). \
+Set it and press Enter so SAP loads the table's fields:
+```
+sap_set_field("<table_field_id>", "<TABLE>")
+sap_send_key("Enter")
+```
+- Check `message` / `message_type` in the response: `E` usually means the table \
+does not exist or the user may not display it.
+- **Maximum No. of Hits** (default 500 in most systems) limits the result. Raise \
+it when the user wants more rows; the **Number of Entries** toolbar button \
+(`sap_get_toolbar_buttons`) counts the matches without reading them.
+
+## Step 3 — Selection criteria (optional)
+- SE16N lists the table's fields as rows of a table control (one row per field: \
+field name, option, From value, To value, ...). Read it before filling anything:
+```
+sap_get_screen_elements(type_filter="GuiTableControl")
+sap_read_table("<selection_table_id>", columns_only=true)
+sap_read_table("<selection_table_id>", max_rows=50)
+```
+- Find the row of the field by its field name (or technical name), then set the \
+**From value** cell of that row. `column_info[*].cell_id` gives the cell ID \
+(`{{row}}` is the VISIBLE row index):
+```
+sap_set_field("<from_value_cell_id for that row>", "<value>")
+```
+- A field below the visible rows: scroll with `sap_scroll_table_control`, then read \
+the schema again (row 0 is then the first visible row).
+- In `SE16` the selection screen is a normal report selection screen instead: \
+discover its fields with `sap_get_screen_elements(changeable_only=true)`.
+- Enter values as the screen shows them (the user's date format, external \
+number format). A numeric key that finds nothing may need its leading zeros \
+(material, customer or vendor numbers).
+
+## Step 4 — Execute and read the result
+```
+sap_send_key("F8")
+```
+- Check `active_window` and `message`: "No values found" (or a similar status \
+message) means no row matches.
+- The result is normally an ALV grid. Find it, read the schema, then only the \
+columns you need, page by page:
+```
+sap_get_screen_elements(type_filter="GuiGridView", max_depth=6)
+sap_read_table("<grid_id>", columns_only=true)
+sap_read_table("<grid_id>", columns="COL_A,COL_B", max_rows=200)
+```
+- Page with `start_row` until `total_rows`. For a complete export use \
+`sap_get_workflow_guide("table_export", "<grid_id>")`.
+- `SE16` can show a classic list instead of a grid (a user setting): read it with \
+`sap_read_list`.
+
+## Leaving
+- `F3` returns to the selection screen with the criteria kept; \
+`sap_execute_transaction("/n")` leaves the transaction.
+
+## Common pitfalls
+- Typing field IDs from memory instead of discovering them
+- Forgetting Enter after the table name (the selection fields are not loaded yet)
+- Reading the whole grid with every column: ask for `columns_only` first
+- Treating 500 rows as "all rows" when Maximum No. of Hits cut the result
+- Trying to edit table contents here (refused): use the business transaction or SM30
+"""
+
+
+def render_spro_transaction_guide(task: str = "") -> str:
+    """Return the SPRO guide: the customizing tree, then the activity's screen."""
+    activity = task.strip() or "<the IMG activity>"
+    return (
+        render_spro_navigate_guide(activity)
+        + """
+## After the activity opened
+- Most activities open a view maintenance screen (SM30 style) or a view \
+cluster (SM34 style): read `sap_get_transaction_guide("SM30")` before reading or \
+changing entries.
+- Changes need a customizing request on Save: which request is the USER's \
+decision. F11 / Save asks the user first.
+"""
+    )
+
+
+def render_generic_transaction_guide(tcode: str, task: str = "") -> str:
+    """Return a read-first guide that applies to any SAP transaction."""
+    return f"""\
+Generic guide for transaction **{tcode}**. No guide is written for it in \
+particular: the steps below hold for every SAP GUI transaction.
+
+{_task_note(task)}## Usage mode
+- **Read first.** Prefer display transactions (e.g. `...03`) unless the user \
+asked for a change (`...01` create, `...02` change).
+- Discover every element on every screen; never type IDs from memory.
+
+## Step 1 — Start it
+```
+sap_execute_transaction("{tcode}")
+```
+- "Blocked by security policy" means the user's policy forbids it: stop and tell \
+the user, do not look for another way in.
+- `/o{tcode}` opens it in a new SAP window; the server follows that window.
+- Check the response: `screen.active_window` (`wnd[1]` = a popup, read it with \
+`sap_get_popup_window`), `message` and `message_type` (E error, W warning, \
+S success, I info, A abort).
+
+## Step 2 — Understand the first screen
+```
+sap_get_session_info()
+sap_get_screen_elements(changeable_only=true)
+sap_get_toolbar_buttons()
+```
+- A **selection screen** (reports): fill the criteria, then `F8` executes.
+- An **initial screen** of a business object (order, material, document): fill \
+the key fields, then Enter.
+- Tabs: `sap_select_tab`. Dropdowns: `sap_set_field` with the entry key or text. \
+Value help: `sap_get_workflow_guide("search_help", "<field_id>")`.
+- Several fields at once: `sap_set_batch_fields`, with `validate=true` when Enter \
+should check them.
+
+## Step 3 — Read results
+- Grids and table controls: `sap_read_table` (`columns_only=true` first).
+- Classic lists: `sap_read_list`. Trees: `sap_search_tree_nodes`, \
+`sap_get_tree_node_children`; `sap_read_tree` only for small trees.
+- Long texts: `sap_read_textedit`. A picture for the user: `sap_screenshot`.
+
+## Step 4 — Change and save (only when asked)
+- Offer `sap_preview` before a larger change, so the user sees the values.
+- `F11` / Save asks the user first. A "declined" answer is final: tell the user.
+- After saving, read the status bar message (`S` = saved) and any popup.
+
+## Leaving
+- `F3` back, `F12` cancel, `sap_execute_transaction("/n")` leaves without saving.
+- A popup asking to save unsaved data: read it, do not confirm it blindly.
+
+## Common pitfalls
+- Guessing element IDs, or reusing IDs from another system
+- Ignoring a popup (`wnd[1]`) and acting on `wnd[0]`
+- Pressing `F5` in table maintenance (it means New Entries)
+- Reading huge tables without `columns_only` and paging
+"""
+
+
 _TRANSACTION_RENDERERS = {
     "/SCWM/MON": render_scwm_mon_transaction_guide,
     "SM30": render_sm30_transaction_guide,
+    "SE16N": render_se16n_transaction_guide,
+    "SPRO": render_spro_transaction_guide,
 }
 
 
-def render_transaction_guide(transaction: TransactionGuideName, task: str = "") -> str:
-    """Render a generic guide for a supported transaction."""
+def render_transaction_guide(transaction: str, task: str = "") -> str:
+    """Render the guide for *transaction* (canonical, see normalize_transaction):
+    its own guide when it has one, else the generic guide."""
     renderer = _TRANSACTION_RENDERERS.get(transaction)
     if renderer is None:
-        raise ValueError(
-            f"Unknown transaction {transaction!r}. "
-            f"Valid transactions: {', '.join(TRANSACTION_GUIDE_NAMES)}"
-        )
+        if not _TCODE_RE.fullmatch(transaction or ""):
+            raise ValueError(
+                f"Unknown transaction {transaction!r}. "
+                f"Valid transactions: {', '.join(TRANSACTION_GUIDE_NAMES)}, "
+                "or any transaction code for the generic guide"
+            )
+        return render_generic_transaction_guide(transaction, task)
     return renderer(task)
 
 

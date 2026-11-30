@@ -6,6 +6,12 @@ from unittest.mock import MagicMock, patch
 import fastmcp
 import pytest
 
+# Never show the real Windows save dialog from a test (CI runs on Windows):
+# a save question the fake client cannot answer must fail closed, as it does
+# without the dialog. Set before any import, so stdio subprocesses inherit it.
+# tests/test_save_fallbacks.py turns the dialog on with a fake.
+os.environ["MCP_SAP_GUI_WINDOWS_DIALOG"] = "0"
+
 # MCP_TEST_ERA=legacy runs every in-memory and stdio Client on the handshake
 # protocol (2025-11-25); unset, Client negotiates MCP 2026-07-28 (FastMCP 4's
 # default). CI runs the suite once per era.

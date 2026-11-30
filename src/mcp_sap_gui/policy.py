@@ -55,7 +55,6 @@ _BASE_BLOCK = [
     "SU01", "SU10", "SU01D",  # User administration
     "PFCG", "SU53",           # Role administration
     "SM21", "ST22",           # System logs / dumps
-    "SE16N",                  # Direct table maintenance
     "SE38", "SA38", "SE80",   # ABAP editor / program execution
     "SE37",                   # Function module test (runs any function)
     "STMS",                   # Transport management
@@ -68,6 +67,11 @@ _BASE_BLOCK = [
     "SM01",                   # Lock transactions
     "SM18", "SM19",           # Security audit log: delete / configure
 ]
+
+# SE16N (the general table display) is NOT blocked: it is the everyday way
+# to look at table contents. Its edit mode is: the server refuses &SAP_EDIT
+# in the command field (server.py, _check_okcode_bypass), whatever the
+# policy. A policy file can still block SE16N.
 
 PRESETS: Dict[str, Dict[str, List[str]]] = {
     # Consultants and key users: customizing and reports, no basis/dev tools.

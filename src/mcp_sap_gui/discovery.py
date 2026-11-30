@@ -35,6 +35,25 @@ logger = logging.getLogger(__name__)
 _HARDCOPY_PNG = 2
 
 
+_DPI_AWARE = False
+
+
+def _make_dpi_aware() -> None:
+    """Make this process DPI-aware once, so GetWindowRect reports the real
+    pixel size of the SAP window on a scaled display (125 %, 150 %) and the
+    PrintWindow capture is not cropped."""
+    global _DPI_AWARE
+    if _DPI_AWARE:
+        return
+    _DPI_AWARE = True
+    try:
+        import ctypes
+
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:  # noqa: BLE001 - not Windows, or already set
+        pass
+
+
 class DiscoveryMixin:
     """Mixin for discovery and inspection operations on SAP GUI screens."""
 
@@ -1640,81 +1659,84 @@ class DiscoveryMixin:
                 break
         return topmost
 
-
     def _capture_with_printwindow(self, window, filepath: str) -> bool:
-        """Capture the window via PrintWindow (DPI-aware). Returns True on success.
+        """Capture *window* with Win32 PrintWindow and save it as PNG.
 
-        Requires pywin32 and Pillow. Returns False to signal fallback.
-        Raises SAPGUIError for minimized / invisible windows.
+        PrintWindow renders the window itself, so another window lying on
+        top of SAP GUI does not end up in the picture (HardCopy copies the
+        screen area). Returns False when it cannot be used here (no pywin32
+        or Pillow, no window handle, PrintWindow failed): the caller falls
+        back to HardCopy. Raises SAPGUIError for a minimized window.
         """
         try:
             import win32gui
             import win32ui
-            import win32con
             from PIL import Image
         except ImportError:
             return False
 
         try:
-            hwnd = int(window.Handle)
+            hwnd = window.Handle
         except Exception:
             return False
+        if not isinstance(hwnd, int) or isinstance(hwnd, bool) or not hwnd:
+            return False
+        _make_dpi_aware()
 
-        if not win32gui.IsWindowVisible(hwnd):
+        if not win32gui.IsWindowVisible(hwnd) or win32gui.IsIconic(hwnd):
             raise SAPGUIError(
-                "SAP window is not visible (minimized or on a hidden tab). "
-                "Restore or activate the correct SAP GUI session and try again."
+                "The SAP window is minimized or hidden. Restore the SAP GUI "
+                "window and try again."
             )
 
-        # Make the process DPI-aware so coordinates match the real window size
-        try:
-            import ctypes
-            ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
-
         left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-        width = right - left
-        height = bottom - top
+        width, height = right - left, bottom - top
         if width <= 0 or height <= 0:
-            raise SAPGUIError("SAP window has zero size")
-
-        hwndDC = win32gui.GetWindowDC(hwnd)
-        mfcDC = win32ui.CreateDCFromHandle(hwndDC)
-        saveDC = mfcDC.CreateCompatibleDC()
-
-        saveBitMap = win32ui.CreateBitmap()
-        saveBitMap.CreateCompatibleBitmap(mfcDC, width, height)
-        saveDC.SelectObject(saveBitMap)
-
-        # PW_RENDERFULLCONTENT = 2 on newer Windows; 0 works broadly
-        result = win32gui.PrintWindow(hwnd, saveDC.GetSafeHdc(), 2)
-        if result != 1:
-            # Try without the flag
-            result = win32gui.PrintWindow(hwnd, saveDC.GetSafeHdc(), 0)
-
-        bmpinfo = saveBitMap.GetInfo()
-        bmpstr = saveBitMap.GetBitmapBits(True)
-
-        win32gui.DeleteObject(saveBitMap.GetHandle())
-        saveDC.DeleteDC()
-        mfcDC.DeleteDC()
-        win32gui.ReleaseDC(hwnd, hwndDC)
-
-        if result != 1:
             return False
 
-        im = Image.frombuffer(
-            "RGB",
-            (bmpinfo["bmWidth"], bmpinfo["bmHeight"]),
-            bmpstr,
-            "raw",
-            "BGRX",
-            0,
-            1,
+        window_dc = win32gui.GetWindowDC(hwnd)
+        mfc_dc = save_dc = bitmap = None
+        try:
+            mfc_dc = win32ui.CreateDCFromHandle(window_dc)
+            save_dc = mfc_dc.CreateCompatibleDC()
+            bitmap = win32ui.CreateBitmap()
+            bitmap.CreateCompatibleBitmap(mfc_dc, width, height)
+            save_dc.SelectObject(bitmap)
+            # PW_RENDERFULLCONTENT (2) also renders DirectComposition
+            # content; older Windows only knows 0.
+            ok = win32gui.PrintWindow(hwnd, save_dc.GetSafeHdc(), 2)
+            if ok != 1:
+                ok = win32gui.PrintWindow(hwnd, save_dc.GetSafeHdc(), 0)
+            if ok != 1:
+                return False
+            info = bitmap.GetInfo()
+            bits = bitmap.GetBitmapBits(True)
+        finally:
+            if bitmap is not None:
+                win32gui.DeleteObject(bitmap.GetHandle())
+            if save_dc is not None:
+                save_dc.DeleteDC()
+            if mfc_dc is not None:
+                mfc_dc.DeleteDC()
+            win32gui.ReleaseDC(hwnd, window_dc)
+
+        image = Image.frombuffer(
+            "RGB", (info["bmWidth"], info["bmHeight"]), bits, "raw", "BGRX", 0, 1,
         )
-        im.save(filepath, "PNG")
+        image.save(filepath, "PNG")
         return True
+
+    def _capture_window(self, window, filepath: str) -> str:
+        """Write a PNG of *window* to *filepath*; returns the method used."""
+        try:
+            if self._capture_with_printwindow(window, filepath):
+                return "printwindow"
+        except SAPGUIError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - fall back to HardCopy
+            logger.debug("PrintWindow capture failed, using HardCopy: %s", exc)
+        window.HardCopy(filepath, _HARDCOPY_PNG)
+        return "hardcopy"
 
     def take_screenshot(self, filepath: str = None) -> Dict[str, Any]:
         """
@@ -1749,16 +1771,7 @@ class DiscoveryMixin:
             # Find the topmost window (popups are wnd[1], wnd[2], etc.)
             window_id = self._find_topmost_window()
             window = self._find_window(window_id)
-            capture_method = "hardcopy"
-            try:
-                if self._capture_with_printwindow(window, filepath):
-                    capture_method = "printwindow"
-                else:
-                    window.HardCopy(filepath, _HARDCOPY_PNG)
-            except SAPGUIError:
-                raise
-            except Exception:
-                window.HardCopy(filepath, _HARDCOPY_PNG)
+            capture_method = self._capture_window(window, filepath)
 
             # Optimize image size with Pillow if available
             self._optimize_screenshot(filepath)
@@ -1819,17 +1832,7 @@ class DiscoveryMixin:
 
             window_id = self._find_topmost_window()
             window = self._find_window(window_id)
-            capture_method = "hardcopy"
-            try:
-                if self._capture_with_printwindow(window, target):
-                    capture_method = "printwindow"
-                else:
-                    window.HardCopy(target, _HARDCOPY_PNG)
-            except SAPGUIError:
-                raise
-            except Exception:
-                window.HardCopy(target, _HARDCOPY_PNG)
-
+            capture_method = self._capture_window(window, target)
             if not os.path.isfile(target):
                 raise SAPGUIError("SAP GUI did not write the screenshot file")
 

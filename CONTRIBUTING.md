@@ -17,7 +17,7 @@ Larger ideas (new tool families, changes to the safety gates or the transaction 
 ## Development Setup
 
 ```bash
-git clone https://github.com/kts982/mcp-sap-gui.git
+git clone https://github.com/myhousevpn/mcp-sap-gui.git
 cd mcp-sap-gui
 uv sync --extra dev --extra screenshots --extra code-mode --extra apps
 ```
@@ -36,7 +36,7 @@ Working with a coding agent? [AGENTS.md](AGENTS.md) has the technical ground rul
 
 ## Running from a Source Checkout
 
-Point an MCP client at the checkout instead of the PyPI package:
+Point an MCP client at the checkout instead of an installed copy:
 
 ```text
 Command:   uv
@@ -44,7 +44,7 @@ Arguments: run --directory <path-to-mcp-sap-gui> python -m mcp_sap_gui.server
 Transport: stdio
 ```
 
-`--directory` lets `uv` find the project's environment whatever working directory the client starts it in. Options go at the end, as with `uvx` ([Configuration](docs/CONFIGURATION.md)). Opening the repository in Claude Code picks up the committed `.mcp.json`, which starts the server from the checkout. In a checkout, `sap_connect` also reads `SAP_USER`, `SAP_PASSWORD`, `SAP_CLIENT` and `SAP_LANGUAGE` from a `.env` file in the repository root (copy `.env.example`).
+`--directory` lets `uv` find the project's environment whatever working directory the client starts it in. Options go at the end ([Configuration](docs/CONFIGURATION.md)). Opening the repository in Claude Code picks up the committed `.mcp.json`, which starts the server from the checkout. In a checkout, `sap_connect` also reads `SAP_USER`, `SAP_PASSWORD`, `SAP_CLIENT` and `SAP_LANGUAGE` from a `.env` file in the repository root (copy `.env.example`).
 
 **Windows locks:** while a server started from the checkout runs, its process holds the native DLLs in `.venv` (pywin32, watchfiles). `uv sync` or a dependency upgrade can then fail with "Access is denied" or leave `.venv` half-updated: stop the MCP client first, then sync. If two clients (for example Claude Code and VS Code) start the server from the same checkout, give the second one its own environment:
 

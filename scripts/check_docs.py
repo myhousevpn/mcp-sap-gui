@@ -20,9 +20,11 @@ LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)]+)\)")
 # The README is also the PyPI project page, where relative links break, so it
 # links to this repository by absolute URL. Such links are checked against the
 # local files: on master they point to the files of the commit being checked.
+# This fork (myhousevpn) links to itself; upstream (kts982) links are checked
+# the same way.
 REPO_URL_RE = re.compile(
-    r"^https://(?:github\.com/kts982/mcp-sap-gui/(?:blob|tree)/master/"
-    r"|raw\.githubusercontent\.com/kts982/mcp-sap-gui/master/)(?P<path>.*)$"
+    r"^https://(?:github\.com/(?:kts982|myhousevpn)/mcp-sap-gui/(?:blob|tree)/master/"
+    r"|raw\.githubusercontent\.com/(?:kts982|myhousevpn)/mcp-sap-gui/master/)(?P<path>.*)$"
 )
 IMAGE_RE = re.compile(r"<img\s[^>]*src=\"([^\"]+)\"")
 HEADER_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+?)\s*$")

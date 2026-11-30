@@ -85,6 +85,7 @@ from .preview import (
 from .prompts import (
     WORKFLOW_TARGET_PARAMETERS,
     WorkflowName,
+    is_specific_guide,
     normalize_transaction,
     register_prompts,
     render_transaction_guide,
@@ -216,8 +217,12 @@ class ServerConfig:
     # Server-level confirmation points (--confirm). Always active, never
     # removable by sap_set_confirmation_points.
     confirmation_floor: List[str] = field(default_factory=list)
-    # --auto-save: skip the always-on save confirmation (for testing / Claude Desktop)
+    # --auto-save: nobody is asked before a save (F11, the Save button, a
+    # popup answer that may save). For test systems only.
     auto_save: bool = False
+    # --no-windows-dialog turns this off: a save question the MCP client
+    # cannot show goes to a native Windows Yes/No dialog instead.
+    windows_dialog: bool = True
     # --detach-on-exit: server shutdown never closes a session, not even one
     # this server opened with sap_connect.
     detach_on_exit: bool = False
@@ -330,6 +335,8 @@ when the user named the system. SAP Business Client sessions work too \
 (experimental).
 2. SAP not open: `sap_connect` with the SAP Logon entry.
 3. `sap_get_session_info` shows the current transaction and screen.
+4. Before an unfamiliar transaction: `sap_get_transaction_guide(tcode)` \
+(SE16N, SM30/SM34, SPRO, /SCWM/MON; any other code gets a generic guide).
 
 ## Screen Discovery
 
@@ -922,10 +929,35 @@ def _okcode_start_token(value: object) -> str | None:
     return token or None
 
 
+#: Function codes refused in the command field whatever the policy says.
+#: &SAP_EDIT switches SE16N to edit mode: direct table changes without the
+#: application's checks, logged only in SE16N's own change log.
+_REFUSED_FUNCTION_CODES = ("&SAP_EDIT",)
+
+
+def _check_refused_function_code(value: object) -> None:
+    """Refuse a function code that turns a display tool into an editor."""
+    if not isinstance(value, str):
+        return
+    text = value.strip().upper()
+    while text.startswith("="):
+        text = text[1:].lstrip()
+    for code in _REFUSED_FUNCTION_CODES:
+        if text.startswith(code):
+            raise ValueError(
+                f"Function code {code} is refused: it switches SE16N to edit "
+                "mode, which changes table contents directly, without the "
+                "application's checks. Use SE16N to display only; change data "
+                "in the business transaction or in SM30. This cannot be "
+                "turned off from inside the session."
+            )
+
+
 def _check_okcode_bypass(field_id: str, value: str):
     """Block attempts to execute blocked transactions via the OK-code field."""
     if not _is_okcode_field(field_id):
         return
+    _check_refused_function_code(value)
     candidate = _normalize_transaction_code(value, strict=False)
     if candidate is None:
         # Fail closed for values that start a transaction but do not parse
@@ -977,36 +1009,96 @@ def _parse_key(key: str) -> int:
     return _KEY_MAP[key]
 
 
-
 # ---------------------------------------------------------------------------
-# Windows desktop notification fallback for clients that do not show MCP elicitation
-# (notably Claude Desktop Chat / Cowork / Code tab)
+# Windows confirmation dialog: the save question for clients without MCP
+# confirmation dialogs (the Claude desktop app, Cursor, Windsurf, ...)
 # ---------------------------------------------------------------------------
 
-def _windows_message_box(message: str, title: str = "SAP GUI MCP - Confirm Save") -> bool:
-    """Show a native Windows Yes/No dialog. Returns True if the user clicks Yes.
+#: Set to 0 / false / off to turn the Windows dialog off (same as
+#: --no-windows-dialog), e.g. for a server without an interactive desktop.
+WINDOWS_DIALOG_ENV = "MCP_SAP_GUI_WINDOWS_DIALOG"
+#: How long the Windows dialog waits for an answer. No answer is a no.
+WINDOWS_DIALOG_TIMEOUT_S = 120
+_WINDOWS_DIALOG_TITLE = "MCP SAP GUI - confirm save"
 
-    Used as a fallback when the MCP client (e.g. Claude Desktop) does not
-    display elicitation dialogs. Requires an interactive Windows desktop session.
+
+def _windows_dialog_enabled() -> bool:
+    """True when a save question may fall back to a native Windows dialog."""
+    if os.name != "nt" or not config.windows_dialog:
+        return False
+    value = os.environ.get(WINDOWS_DIALOG_ENV, "").strip().lower()
+    return value not in {"0", "false", "no", "off"}
+
+
+def _show_windows_dialog(message: str, button: str) -> str | None:
+    """Show a native Yes/No box on the Windows desktop and wait for it.
+
+    Returns ``"yes"``, ``"no"`` or ``"timeout"``, or ``None`` when no box
+    could be shown. "No" is the default button, so Enter does not save.
+    Blocks: call it in a worker thread.
     """
     try:
         import ctypes
-        # MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND
-        MB_YESNO = 0x00000004
-        MB_ICONQUESTION = 0x00000020
-        MB_TOPMOST = 0x00040000
-        MB_SETFOREGROUND = 0x00010000
-        IDYES = 6
-        result = ctypes.windll.user32.MessageBoxW(
-            0,
-            message,
-            title,
-            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
-        )
-        return result == IDYES
-    except Exception as exc:
-        logger.warning("Windows MessageBox fallback failed: %s", exc)
+
+        user32 = ctypes.windll.user32
+    except (ImportError, AttributeError, OSError) as exc:
+        logger.warning("Windows confirmation dialog unavailable: %s", exc)
+        return None
+    flags = (
+        0x00000004    # MB_YESNO
+        | 0x00000030  # MB_ICONWARNING
+        | 0x00000100  # MB_DEFBUTTON2: "No" is the default button
+        | 0x00010000  # MB_SETFOREGROUND
+        | 0x00040000  # MB_TOPMOST
+    )
+    text = (
+        "An AI assistant asks to save in SAP through MCP SAP GUI.\n\n"
+        f"{message}\n\n"
+        f"Yes = {button}.   No = do not save.\n"
+        f"(No answer within {WINDOWS_DIALOG_TIMEOUT_S} seconds counts as No.)"
+    )
+    try:
+        timeout_box = getattr(user32, "MessageBoxTimeoutW", None)
+        if timeout_box is not None:
+            answer = timeout_box(None, text, _WINDOWS_DIALOG_TITLE, flags, 0,
+                                 WINDOWS_DIALOG_TIMEOUT_S * 1000)
+        else:  # pragma: no cover - every supported Windows has it
+            answer = user32.MessageBoxW(None, text, _WINDOWS_DIALOG_TITLE, flags)
+    except Exception as exc:  # noqa: BLE001 - any failure means "not shown"
+        logger.warning("Windows confirmation dialog failed: %s", exc)
+        return None
+    if answer == 6:      # IDYES
+        return "yes"
+    if answer == 32000:  # MB_TIMEDOUT
+        return "timeout"
+    if answer == 0:      # the box could not be created
+        return None
+    return "no"
+
+
+async def _ask_windows_dialog(message: str, button: str, tool: str,
+                              reason: str) -> tuple[str, str] | None | bool:
+    """Ask the save question in a Windows dialog instead of the MCP client.
+
+    *reason* says why (``unsupported_client`` or ``no_dialog``) for the log.
+    Returns ``None`` for a yes (proceed), an (action, note) pair for a no or
+    no answer, or ``False`` when no dialog can be shown here.
+    """
+    if not _windows_dialog_enabled():
         return False
+    logger.info("Save question for %s goes to a Windows dialog (%s)", tool, reason)
+    start = time.perf_counter()
+    answer = await asyncio.to_thread(_show_windows_dialog, message, button)
+    elapsed = (time.perf_counter() - start) * 1000
+    if answer is None:
+        return False
+    log_confirmation_event(SAVE_POINT, tool, f"windows_dialog_{answer}", elapsed)
+    if answer == "yes":
+        return None
+    if answer == "timeout":
+        return "cancel", (" Nobody answered the Windows confirmation dialog "
+                          f"within {WINDOWS_DIALOG_TIMEOUT_S} seconds.")
+    return "decline", " The user answered No in the Windows confirmation dialog."
 
 
 # Keys that trigger a save confirmation via elicitation
@@ -1023,7 +1115,13 @@ async def _elicit_save(ctx: Context, message: str,
     ``Ask`` to return on MCP 2026-07-28, else the action (``decline`` /
     ``cancel`` / ``changed``) and a note that is empty unless the client
     answered without showing a dialog (confirmation.ask_user).
-    Raises ``ValueError`` if the client does not support elicitation.
+
+    A client that cannot show the question (no elicitation, or an answer
+    faster than a person can give) gets it as a native Windows dialog on the
+    desktop instead, so a person still decides. Without that dialog (not
+    Windows, ``--no-windows-dialog``) the save fails closed: ``ValueError``
+    for a client without elicitation, a decline for a client that answered
+    by itself.
     """
     try:
         # Shown as a checkbox (CLI): tick it and Accept to save.
@@ -1032,30 +1130,26 @@ async def _elicit_save(ctx: Context, message: str,
                                 gate="save", can_ask=True, shown=shown)
     except McpError as exc:
         log_confirmation_event(SAVE_POINT, tool, "unsupported_client")
-        # Claude Desktop and some other clients do not show elicitation dialogs.
-        # Fall back to a native Windows MessageBox so the user can still approve.
-        logger.info("MCP elicitation unsupported; falling back to Windows MessageBox")
-        if _windows_message_box(message, title):
-            log_confirmation_event(SAVE_POINT, tool, "accepted_via_windows_dialog")
-            return None  # proceed
-        else:
-            log_confirmation_event(SAVE_POINT, tool, "declined_via_windows_dialog")
-            return "decline", " (declined via Windows dialog)"
+        fallback = await _ask_windows_dialog(message, title, tool, "unsupported_client")
+        if fallback is not False:
+            return fallback
+        raise ValueError(
+            f"Save action requires confirmation but the client does not "
+            f"support elicitation ({exc}). Nothing was sent to SAP."
+            f"{NO_DIALOGS_NOTE}"
+        ) from exc
 
     if isinstance(answer, Ask):
         return answer
     if answer.yes:
         return None  # proceed
-    # Fast decline often means the client (Claude Desktop) answered without showing a dialog.
-    # Offer a real Windows dialog as fallback so the user can still decide.
-    if answer.elapsed_ms < 500 and "no person" in (answer.note or "").lower():
-        logger.info("Fast decline detected; falling back to Windows MessageBox")
-        if _windows_message_box(message, title):
-            log_confirmation_event(SAVE_POINT, tool, "accepted_via_windows_dialog")
-            return None
-        else:
-            log_confirmation_event(SAVE_POINT, tool, "declined_via_windows_dialog")
-            return "decline", " (declined via Windows dialog after fast client decline)"
+    # The client answered by itself, faster than a person can (the Claude
+    # desktop app declines in a few ms): no person saw the question, and
+    # ask_user says so in the note. Ask the person on the Windows desktop.
+    if answer.note and answer.action in {"decline", "cancel", "no"}:
+        fallback = await _ask_windows_dialog(message, title, tool, "no_dialog")
+        if fallback is not False:
+            return fallback
     return answer.action, answer.note
 
 
@@ -1076,19 +1170,18 @@ def _where(target: object) -> str:
 async def _confirm_save(ctx: Context, what: str, target: object = None, *,
                         tool: str = "sap_send_key",
                         subject: dict | None = None) -> dict | Ask | None:
-    """Confirm a save. Skipped entirely when --auto-save is active."""
-    if config.auto_save:
-        logger.info("Auto-save enabled: proceeding with %s without confirmation", tool)
-        log_confirmation_event(SAVE_POINT, tool, "auto_saved")
-        return None
     """Ask the user before a save; *what* says what is about to be sent and
     *target* (``save_target``) where.
 
     Returns ``None`` if the user accepted (caller should proceed), an
     ``Ask`` to return on MCP 2026-07-28, or a cancellation dict that
     carries *subject* (the key or button).
-    Raises ``ValueError`` if the client does not support elicitation.
+    Raises ``ValueError`` if the client does not support elicitation and
+    no Windows dialog can be shown. Under ``--auto-save`` nobody is asked.
     """
+    if config.auto_save:
+        log_confirmation_event(SAVE_POINT, tool, "auto_saved")
+        return None
     where = _where(target)
     declined = await _elicit_save(ctx, (
         f"You are about to {what} in SAP. This can persist changes to the "
@@ -1118,6 +1211,12 @@ async def _confirm_save(ctx: Context, what: str, target: object = None, *,
         # instructions tell agents to stop on.
         "error": f"Save declined by user ({action}). Nothing was sent.{note}",
     }
+
+
+def _mark_save_answer(result: object) -> None:
+    """Say on a sent save who approved it: a person, or --auto-save."""
+    if isinstance(result, dict):
+        result["auto_saved" if config.auto_save else "confirmed_by_user"] = True
 
 
 def _save_target_changed(subject: dict, asked: object, now: object) -> dict:
@@ -1169,7 +1268,7 @@ async def _gated_save(ctx: Context, c, *, tool: str, what: str,
     if result is None:
         log_confirmation_event(SAVE_POINT, tool, "changed")
         return _save_target_changed(subject, target, now)
-    result["confirmed_by_user"] = True
+    _mark_save_answer(result)
     return result
 
 
@@ -1189,18 +1288,16 @@ def _popup_shown(plan: dict) -> dict:
 
 async def _confirm_popup_save(ctx: Context, plan: dict,
                               tool: str = "sap_handle_popup") -> dict | Ask | None:
-    """Confirm a popup that may save. Skipped when --auto-save is active."""
-    if config.auto_save:
-        logger.info("Auto-save enabled: proceeding with popup %s without confirmation", tool)
-        log_confirmation_event(SAVE_POINT, tool, "auto_saved")
-        return None
     """The Save key's confirmation, for a press on a save-shaped popup or
     an answer to a popup question the tool cannot read.
 
     Returns ``None`` if the user accepted, an ``Ask`` to return on MCP
     2026-07-28, else the popup read with ``status: cancelled`` (nothing was
-    pressed).
+    pressed). Under ``--auto-save`` nobody is asked.
     """
+    if config.auto_save:
+        log_confirmation_event(SAVE_POINT, tool, "auto_saved")
+        return None
     popup = plan["popup"]
     btn = plan.get("button") or {}
     label = btn.get("text") or btn.get("tooltip") or "?"
@@ -1720,7 +1817,7 @@ async def sap_press_button(button_id: str, ctx: Context) -> dict | InputRequired
 
     result = await _com(recheck_and_press)
     if "error" not in result:
-        result["confirmed_by_user"] = True
+        _mark_save_answer(result)
     return result
 
 
@@ -2205,7 +2302,7 @@ async def sap_handle_popup(
         return cancellation
     result = await _com(lambda: c.apply_popup_plan(plan, recheck=True))
     if result.get("action") != "error":
-        result["confirmed_by_user"] = True
+        _mark_save_answer(result)
     return result
 
 
@@ -2821,16 +2918,26 @@ async def sap_get_transaction_guide(
     transaction: str,
     task: str = "",
 ) -> dict:
-    """Return a generic, read-first guide for a supported SAP transaction.
+    """Return a read-first guide for an SAP transaction. Call it before
+    working in a transaction you have not used in this session.
 
-    Available transactions:
-    - **/SCWM/MON**: EWM Warehouse Monitor with tree navigation and ALV results.
+    Guides written for one transaction:
+    - **SE16N**: table display (also SE16, SE16H): table name, selection
+      criteria, maximum hits, reading the result grid. Display only.
     - **SM30**: table/view maintenance and view clusters (SM34) - also what
       most IMG activities open: reading the table, the docked dialog-structure
       tree, new entries, saving and the customizing request prompt.
+    - **SPRO**: finding and running an IMG activity in the customizing tree;
+      pass the activity name as `task`.
+    - **/SCWM/MON**: EWM Warehouse Monitor with tree navigation and ALV results.
 
-    Aliases accepted: `SCWM/MON`, `warehouse monitor`, `ewm warehouse monitor`,
-    `SM34`, `table maintenance`, `view maintenance`, `view cluster`.
+    Any other transaction code (e.g. `VA03`, `FB03`, `/nME23N`) returns the
+    generic guide (`generic: true`): starting it, screen types, reading,
+    saving and leaving.
+
+    Aliases accepted: `SE16`, `SE16H`, `data browser`, `table display`,
+    `SM34`, `table maintenance`, `view maintenance`, `view cluster`, `IMG`,
+    `customizing`, `SCWM/MON`, `warehouse monitor`, `ewm warehouse monitor`.
     """
     canonical = normalize_transaction(transaction)
     guide_text = render_transaction_guide(canonical, task)
@@ -2838,6 +2945,7 @@ async def sap_get_transaction_guide(
         "transaction": canonical,
         "task": task,
         "mode": "read-first",
+        "generic": not is_specific_guide(canonical),
         "guide": guide_text,
     }
 
@@ -3036,11 +3144,15 @@ def main():
                              "script SAP flows in a sandbox (requires the "
                              "'code-mode' extra)")
     parser.add_argument("--auto-save", action="store_true",
-                        help="Enable automatic saving without user confirmation. "
-                             "Disables the always-on save confirmation point. "
-                             "Recommended for end-to-end testing (UAT, functional testing) "
-                             "and Claude Desktop where confirmation dialogs are not supported. "
-                             "Use with caution on non-production systems.")
+                        help="Save without asking: F11, the Save button and "
+                             "popup answers that may save are sent without "
+                             "a confirmation. For test systems and unattended "
+                             "end-to-end tests only; never on production")
+    parser.add_argument("--no-windows-dialog", action="store_true",
+                        help="Do not fall back to a native Windows Yes/No "
+                             "dialog when the MCP client cannot show the save "
+                             "question: such a save is refused instead. Also "
+                             f"set by ${WINDOWS_DIALOG_ENV}=0")
     parser.add_argument("--debug", action="store_true",
                         help="Enable debug logging")
     args = parser.parse_args()
@@ -3088,6 +3200,7 @@ def main():
         profile=args.profile,
         confirmation_floor=list(args.confirm or []),
         auto_save=args.auto_save,
+        windows_dialog=not args.no_windows_dialog,
         detach_on_exit=args.detach_on_exit,
         strict_errors=args.strict_errors or strict_errors_from_env(os.environ),
     )
@@ -3110,12 +3223,15 @@ def main():
         )
 
     if config.auto_save:
-        logger.info("Auto-save: enabled (save confirmation disabled for testing)")
-    elif config.confirmation_floor:
-        logger.info("Confirmation floor: %s (plus always-on '%s')",
-                    ", ".join(config.confirmation_floor), SAVE_POINT)
-    else:
-        logger.info("Save confirmation: always-on (use --auto-save to disable)")
+        logger.warning("Auto-save: ON - saves are sent without asking anyone "
+                       "(use only on test systems)")
+    if config.confirmation_floor:
+        logger.info("Confirmation floor: %s%s",
+                    ", ".join(config.confirmation_floor),
+                    "" if config.auto_save else f" (plus always-on '{SAVE_POINT}')")
+    if not config.auto_save:
+        logger.info("Save confirmation: always on; Windows dialog fallback %s",
+                    "on" if _windows_dialog_enabled() else "off")
 
     # Apply server-level policy profile (hides tools globally)
     if args.profile != "full":
